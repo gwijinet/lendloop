@@ -1,0 +1,50 @@
+{
+  "name": "lendloop",
+  "version": "7.1.0-rc.2",
+  "description": "",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "next dev",
+    "build": "next build --webpack",
+    "start": "next start",
+    "check": "tsc --noEmit",
+    "preview": "node scripts/preview.mjs",
+    "integration": "node scripts/integration.mjs",
+    "lab": "node scripts/integration.mjs --lab",
+    "integration:n8n": "node scripts/integration.mjs --n8n",
+    "check:cloud": "node scripts/config.mjs",
+    "lab:n8n": "node scripts/integration.mjs --lab --n8n",
+    "check:docker": "sh scripts/check-docker.sh",
+    "check:browser": "python3 scripts/verify_browser.py",
+    "check:server": "node scripts/check-server.mjs",
+    "verify": "npm run check && npm test && npm run preview && node scripts/check-demo.mjs && npm run build && npm run check:server",
+    "check:host": "node scripts/check-host.mjs",
+    "test:automation": "LENDLOOP_RUN_N8N=1 vitest run tests/automation-loop.test.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "private": true,
+  "dependencies": {
+    "@clerk/nextjs": "^7.15.0",
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource-variable/fraunces": "^5.3.2",
+    "convex": "^1.51.2",
+    "lucide-react": "^1.92.0",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "convex-test": "^0.0.76",
+    "esbuild": "^0.27.0",
+    "jsdom": "^27.4.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

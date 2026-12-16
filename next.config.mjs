@@ -1,0 +1,16 @@
+const headers = [
+  ["X-Content-Type-Options", "nosniff"],
+  ["X-Frame-Options", "DENY"],
+  [
+    "Content-Security-Policy",
+    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  ],
+  ["Referrer-Policy", "strict-origin-when-cross-origin"],
+  ["Permissions-Policy", "camera=(), microphone=(), geolocation=()"],
+].map(([key, value]) => ({ key, value }));
+export default {
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers }];
+  },
+};

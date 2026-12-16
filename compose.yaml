@@ -1,0 +1,18 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.12
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      LOOP_SECRET: ${LOOP_SECRET:?set LOOP_SECRET}
+      CONVEX_SITE_URL: ${CONVEX_SITE_URL:?set CONVEX_SITE_URL}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY}
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      EXECUTIONS_DATA_MAX_AGE: "72"
+      GENERIC_TIMEZONE: UTC
+    volumes:
+      - n8ndata:/home/node/.n8n
+volumes:
+  n8ndata:
