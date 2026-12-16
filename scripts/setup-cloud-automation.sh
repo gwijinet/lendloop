@@ -104,10 +104,11 @@ fi
 PHASE="local gateway"
 cat >"$DIR/gateway.py" <<'PY'
 import sys, pathlib, json, time, hmac, hashlib, urllib.request, urllib.error
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 secret=pathlib.Path(sys.argv[1]).read_text().strip().split('=',1)[1].encode()
 path='/webhook/lendloop-events'
 class Gate(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def log_message(self, *args): pass
     def setup(self):
         super().setup()
@@ -115,7 +116,12 @@ class Gate(BaseHTTPRequestHandler):
     def reply(self, status):
         self.send_response(status)
         self.send_header('Content-Length','0')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-LendLoop-Gateway','restricted-v1')
+        self.send_header('Connection','close')
         self.end_headers()
+        self.close_connection=True
+        print(f'{self.command} {status}',file=sys.stderr,flush=True)
     def do_GET(self): self.reply(404)
     def do_HEAD(self): self.reply(404)
     def do_POST(self):
@@ -137,7 +143,7 @@ class Gate(BaseHTTPRequestHandler):
             with urllib.request.urlopen(req,timeout=25) as response:
                 self.reply(200 if 200<=response.status<300 else 502)
         except Exception: self.reply(502)
-HTTPServer(('127.0.0.1',5680),Gate).serve_forever()
+ThreadingHTTPServer(('127.0.0.1',5680),Gate).serve_forever()
 PY
 python3 "$DIR/gateway.py" "$DIR/convex.env" >"$DIR/gateway.log" 2>&1 &
 GW_PID=$!
@@ -161,12 +167,42 @@ if [ -z "$URL" ]; then echo "No temporary tunnel URL was received." >&2; exit 1;
 PHASE="public gateway probes"
 echo "Tunnel URL received: $URL"
 OK=0
-for i in $(seq 1 45); do
-  if [ "$(curl --max-time 8 -sS -o /dev/null -w '%{http_code}' "$URL/" 2>/dev/null || true)" = 404 ] &&
-     [ "$(curl --max-time 8 -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$URL/webhook/lendloop-events" 2>/dev/null || true)" = 401 ]; then OK=1; break; fi
-  sleep 2
+probe() {
+  local label="$1" target="$2" code
+  shift 2
+  code=$(curl --noproxy '*' --http1.1 --connect-timeout 8 --max-time 12 -sS -D "$DIR/$label.headers" -o "$DIR/$label.body" -w '%{http_code}' "$@" "$target" 2>"$DIR/$label.curl" || true)
+  if grep -qi '^X-LendLoop-Gateway: restricted-v1' "$DIR/$label.headers" 2>/dev/null; then
+    printf '%s gateway' "$code"
+  else
+    printf '%s no-gateway' "${code:-000}"
+  fi
+}
+for i in $(seq 1 12); do
+  kill -0 "$TUN_PID" || { echo "Tunnel exited."; exit 1; }
+  ROOT=$(probe editor "$URL/")
+  HOOK=$(probe webhook "$URL/webhook/lendloop-events" -H 'Content-Type: application/json' -d '{}')
+  echo "Public probe $i: editor=$ROOT; webhook=$HOOK"
+  if [ "$ROOT" = "404 gateway" ] && [ "$HOOK" = "401 gateway" ]; then OK=1; break; fi
+  sleep 3
 done
-if [ "$OK" != 1 ]; then echo "Public gateway probes failed; Convex webhook was not changed." >&2; exit 1; fi
+if [ "$OK" != 1 ]; then
+  for label in editor webhook; do
+    echo "---- $label diagnostics ----" >&2
+    cat "$DIR/$label.curl" >&2 || true
+    grep -Ei '^(HTTP/|server:|cf-ray:|cf-mitigated:|x-lendloop-gateway:|content-type:)' "$DIR/$label.headers" >&2 || true
+    python3 - "$DIR/$label.body" <<'PY'
+import pathlib, re, sys
+p=pathlib.Path(sys.argv[1])
+if p.exists():
+    s=p.read_bytes()[:8192].decode(errors='replace')
+    m=re.search(r'<title[^>]*>(.*?)</title>',s,re.I|re.S)
+    if m: print('Response title:',re.sub(r'\s+',' ',m.group(1))[:200])
+    else: print('Response length:',p.stat().st_size)
+PY
+  done
+  echo "Public gateway probes failed; Convex webhook was not changed." >&2
+  exit 1
+fi
 PHASE="Convex webhook registration"
 ./node_modules/.bin/convex env set --deployment joyous-crocodile-907 N8N_NOTIFY_URL "$URL/webhook/lendloop-events" >/dev/null
 echo "PASS: public gateway rejects editor access and unsigned callbacks."
