@@ -46,12 +46,12 @@ The isolated n8n process logged a failed optional registry lookup for api.n8n.io
 
 The production server started with live mode and no keys. The library stayed closed and the readiness endpoint returned HTTP 503 with only a false flag. An isolated Convex process returned false for missing settings and true for complete fixture settings. No hosted account was involved. The calendar tests cover inclusive dates, disabled ranges and resetting a selection.
 
-## Independent browser and container checks
+## Earlier local browser and container checks (superseded where noted)
 
 Four Chromium contexts used the local Convex database and n8n runtime. The borrower booked three days from a 390-pixel viewport. The lender approved the request, the borrower reloaded the page and the lender recorded a return. Both clients saw signed delivery receipts. A separate borrower retained exactly one overdue reminder and could not see the first loan. The admin marked a lender trusted, verified badge inheritance on a new listing and removed it. These were locally signed fictional identities.
 
-Docker Compose v2.40.3 validated the configuration. The synthetic HTTP service and container test script passed under the local Node and n8n processes. The Docker socket was unavailable and the rootless daemon could not start without newuidmap. Running the image remains an open check.
+Docker Compose v2.40.3 validated the configuration. The synthetic HTTP service and container test script passed under the local Node and n8n processes. The Docker socket was unavailable and the rootless daemon could not start without newuidmap. At that stage running the image remained open; the later hosted Docker smoke test above passed with a synthetic receiver.
 
 ## Remaining checks
 
-Clerk sign-in, a hosted Convex deployment, Docker networking, hosted CI and the real 06:00 UTC trigger remain unverified. The test profiles use local signed tokens. Follow the connected review guide before sharing a deployment.
+Live Clerk sign-in, hosted Convex deployment, connectivity between hosted Convex and n8n, and execution of the real 06:00 UTC schedule remain unverified. Hosted CI and the disposable Docker smoke test passed at the commits linked above; neither proves a live cloud connection. The browser test profiles use locally signed fictional tokens. Follow the connected review guide with disposable cloud accounts before sharing a live deployment. The release evidence applies to the linked commits; subsequent documentation-only changes do not constitute new runtime test results.
