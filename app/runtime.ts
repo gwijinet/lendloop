@@ -21,7 +21,7 @@ export function modeFor({ pk, sk, endpoint, hosted, mode, production }: Setup) {
   )
     return "unavailable";
   if (
-    !/^https:\/\/[a-z0-9-]+\.convex\.cloud$/.test(endpoint) &&
+    !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud$/.test(endpoint) &&
     !(
       !hosted &&
       !production &&

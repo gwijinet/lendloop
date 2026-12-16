@@ -36,3 +36,14 @@ it("fails production preflight with development keys or implicit mode", () => {
     issues({ ...sample, VERCEL_ENV: "production", LENDLOOP_MODE: "live" }),
   ).toHaveLength(1);
 });
+
+it("accepts regional Convex URLs only with matching site origins", () => {
+  const regional = {
+    ...sample,
+    NEXT_PUBLIC_CONVEX_URL: "https://sample-123.eu-west-1.convex.cloud",
+    CONVEX_SITE_URL: "https://sample-123.eu-west-1.convex.site",
+  };
+  expect(issues(regional)).toEqual([]);
+  expect(issues({ ...regional, CONVEX_SITE_URL: sample.CONVEX_SITE_URL })).toHaveLength(1);
+  expect(issues({ ...regional, NEXT_PUBLIC_CONVEX_URL: regional.NEXT_PUBLIC_CONVEX_URL + ".example.com" })).toHaveLength(1);
+});

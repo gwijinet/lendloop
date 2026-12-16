@@ -14,7 +14,7 @@ export function issues(env) {
       result.push("Production requires live mode and live Clerk keys");
   }
   const cloud = env.NEXT_PUBLIC_CONVEX_URL || "";
-  if (!/^https:\/\/[a-z0-9-]+\.convex\.cloud$/.test(cloud))
+  if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud$/.test(cloud))
     result.push("Set the Convex Cloud deployment URL without a trailing slash");
   else if (env.CONVEX_SITE_URL !== cloud.replace(/\.cloud$/, ".site"))
     result.push("Match CONVEX_SITE_URL to the Convex Cloud deployment");

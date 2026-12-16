@@ -60,3 +60,11 @@ it("requires explicit live mode and paired live keys for production", () => {
   ])
     expect(modeFor({ ...live, ...change })).toBe("unavailable");
 });
+
+it("allows regional Convex Cloud endpoints but rejects lookalike origins", () => {
+  const endpoint = "https://sample-123.eu-west-1.convex.cloud";
+  expect(modeFor({ ...settings, endpoint })).toBe("live");
+  for (const invalid of [endpoint + ".example.com", endpoint + "/path", endpoint.replace("https:", "http:")]) {
+    expect(modeFor({ ...settings, endpoint: invalid })).toBe("unavailable");
+  }
+});
