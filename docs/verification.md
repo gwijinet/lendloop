@@ -8,7 +8,17 @@ The separate opt-in integration test passed with a real n8n process and Convex f
 
 The local n8n process passed workflow import, an accelerated schedule, signed callbacks against a synthetic HTTP service and a malformed webhook that exercised the error handler. An optional n8n registry lookup failed. No external messages were sent.
 
-Cloud configuration checks correctly reported missing keys and endpoint. No hosted release, live Clerk login or fresh real-browser test was verified for this candidate. The local Chromium launcher lacked its executable and the Convex backend binary was unavailable. Results below apply only to the previous version.
+Cloud configuration checks correctly reported missing keys and endpoint. A GitHub runner supplied the missing Chromium and Convex executables. Live Clerk login and deployment to Convex Cloud remain unverified.
+
+## Connected browser verification on commit a981583
+
+The [four-session run](https://github.com/gwijinet/lendloop/actions/runs/49748461564) and [clean build](https://github.com/gwijinet/lendloop/actions/runs/49748461439) passed. The browser run used disposable loopback services and locally signed fictional identities. It exercised real Chromium, Convex and n8n.
+
+- Verified access checks, restart persistence, simultaneous approvals and WebSocket updates.
+- Booked a three-day loan on mobile, approved it as the owner, reloaded and returned it. Checked the unrelated member could not see that loan.
+- Checked the overdue inbox, signed receipts, reminder deduplication, trust inheritance and administrator removal.
+
+To repeat, run Connected browser checks from the Actions tab. No hosted Clerk credentials are needed for this test. The test environment replaces authentication only in a temporary copy.
 
 ## Hosted checks on commit 6e65392
 
