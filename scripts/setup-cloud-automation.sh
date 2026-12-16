@@ -27,7 +27,7 @@ cleanup() {
   if [ "$status" -ne 0 ]; then
     echo "Setup stopped during: $PHASE (exit $status)" >&2
     if [ -f "$LOG" ]; then
-      echo "Cloudflare diagnostics: $LOG" >&2
+      echo "Tunnel diagnostics: $LOG" >&2
       tail -n 30 "$LOG" >&2 || true
     fi
     if [ -s "$DIR/gateway.log" ]; then tail -n 10 "$DIR/gateway.log" >&2 || true; fi
@@ -152,6 +152,20 @@ kill -0 "$GW_PID"
 test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:5680/)" = 404
 test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:5680/webhook/lendloop-events)" = 401
 echo "PASS: gateway blocks editor and unsigned requests."
+if [ "${2:-}" = "--ngrok" ]; then
+  PHASE="ngrok tunnel startup"
+  command -v ngrok >/dev/null || { echo "Install ngrok first."; exit 1; }
+  read -rp "Paste your assigned ngrok HTTPS development domain: " URL
+  if ! [[ "$URL" =~ ^https://[a-z0-9-]+\.ngrok-free\.(app|dev)/?$ ]]; then
+    echo "Use your assigned HTTPS ngrok-free.app or ngrok-free.dev domain."; exit 1
+  fi
+  URL="${URL%/}"
+  echo "Starting ngrok restricted gateway; diagnostics: $LOG"
+  ngrok http http://127.0.0.1:5680 --url="$URL" --inspect=false --log=stdout >"$LOG" 2>&1 &
+  TUN_PID=$!
+  sleep 3
+  kill -0 "$TUN_PID" || { echo "ngrok exited. Check your local authentication and assigned domain."; exit 1; }
+else
 PHASE="Cloudflare tunnel startup"
 echo "Starting Cloudflare using HTTP/2 over TCP; diagnostics: $LOG"
 cloudflared tunnel --protocol http2 --url http://127.0.0.1:5680 >"$LOG" 2>&1 &
@@ -164,13 +178,14 @@ for i in $(seq 1 90); do
   sleep 1
 done
 if [ -z "$URL" ]; then echo "No temporary tunnel URL was received." >&2; exit 1; fi
+fi
 PHASE="public gateway probes"
 echo "Tunnel URL received: $URL"
 OK=0
 probe() {
   local label="$1" target="$2" code rc=0 provider
   shift 2
-  local -a common=(--noproxy '*' --http1.1 --connect-timeout 8 --max-time 12 -sS -D "$DIR/$label.headers" -o "$DIR/$label.body" -w '%{http_code}')
+  local -a common=(-H ngrok-skip-browser-warning:1 --noproxy '*' --http1.1 --connect-timeout 8 --max-time 12 -sS -D "$DIR/$label.headers" -o "$DIR/$label.body" -w '%{http_code}')
   code=$(curl "${common[@]}" "$@" "$target" 2>"$DIR/$label.curl") || rc=$?
   if [ "$rc" = 6 ]; then
     # Public DNS-over-HTTPS, scoped to these probes only; TLS checks stay enabled.
@@ -226,6 +241,6 @@ PHASE="Convex webhook registration"
 echo "PASS: public gateway rejects editor access and unsigned callbacks."
 echo "Configured development Convex webhook: $URL/webhook/lendloop-events"
 echo "Keep this terminal open. Create a NEW test request or retry a failed delivery from All loans."
-echo "Stopping this script closes the temporary tunnel. To reconnect, use --connect-only."
+echo "Stopping this script closes the tunnel. To reconnect with ngrok, use --connect-only --ngrok."
 PHASE="active tunnel"
 wait "$TUN_PID"
