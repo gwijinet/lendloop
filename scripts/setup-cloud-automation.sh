@@ -168,16 +168,34 @@ PHASE="public gateway probes"
 echo "Tunnel URL received: $URL"
 OK=0
 probe() {
-  local label="$1" target="$2" code
+  local label="$1" target="$2" code rc=0 provider
   shift 2
-  code=$(curl --noproxy '*' --http1.1 --connect-timeout 8 --max-time 12 -sS -D "$DIR/$label.headers" -o "$DIR/$label.body" -w '%{http_code}' "$@" "$target" 2>"$DIR/$label.curl" || true)
-  if grep -qi '^X-LendLoop-Gateway: restricted-v1' "$DIR/$label.headers" 2>/dev/null; then
+  local -a common=(--noproxy '*' --http1.1 --connect-timeout 8 --max-time 12 -sS -D "$DIR/$label.headers" -o "$DIR/$label.body" -w '%{http_code}')
+  code=$(curl "${common[@]}" "$@" "$target" 2>"$DIR/$label.curl") || rc=$?
+  if [ "$rc" = 6 ]; then
+    # Public DNS-over-HTTPS, scoped to these probes only; TLS checks stay enabled.
+    for provider in cloudflare google; do
+      local -a doh
+      if [ "$provider" = cloudflare ]; then
+        doh=(--doh-url https://cloudflare-dns.com/dns-query --resolve cloudflare-dns.com:443:1.1.1.1)
+      else
+        doh=(--doh-url https://dns.google/dns-query --resolve dns.google:443:8.8.8.8)
+      fi
+      rc=0
+      code=$(curl "${common[@]}" "${doh[@]}" "$@" "$target" 2>"$DIR/$label.curl") || rc=$?
+      if [ "$rc" = 0 ]; then
+        echo "$label: resolved using $provider DNS-over-HTTPS" >&2
+        break
+      fi
+    done
+  fi
+  if [ "$rc" = 0 ] && grep -qi '^X-LendLoop-Gateway: restricted-v1' "$DIR/$label.headers" 2>/dev/null; then
     printf '%s gateway' "$code"
   else
     printf '%s no-gateway' "${code:-000}"
   fi
 }
-for i in $(seq 1 12); do
+for i in $(seq 1 8); do
   kill -0 "$TUN_PID" || { echo "Tunnel exited."; exit 1; }
   ROOT=$(probe editor "$URL/")
   HOOK=$(probe webhook "$URL/webhook/lendloop-events" -H 'Content-Type: application/json' -d '{}')
