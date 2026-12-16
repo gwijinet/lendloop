@@ -1,0 +1,90 @@
+{
+  "name": "LendLoop • Request activity",
+  "nodes": [
+    {
+      "name": "Receive event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-events",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "579427c2-e506-4c47-9fd2-3c28d5d1e26b",
+      "webhookId": "f160dc7b-abdf-4aef-9a30-d338f9e38fb2",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Verify and address mock inbox",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst crypto = require(\"crypto\");\nconst secret = $env.LOOP_SECRET;\nif (!secret || secret.length < 32) throw Error(\"Missing key\");\nfunction mac(scope,ts,payload) {\n return crypto.createHmac(\"sha256\", secret).update([scope,ts,payload].join(\".\")).digest(\"hex\");\n}\nfunction wrap(scope,value){\n const ts=Date.now(),payload=JSON.stringify(value);\n return {json:{ts,payload,mac:mac(scope,ts,payload)}};\n}\nfunction read(scope,data){\n const {ts,payload,mac:sig}=data;\n if(!Number.isSafeInteger(ts)||Math.abs(Date.now()-ts)>300000||typeof payload!==\"string\"||typeof sig!==\"string\"||!/^[a-f0-9]{64}$/.test(sig)||!crypto.timingSafeEqual(Buffer.from(sig,\"hex\"),Buffer.from(mac(scope,ts,payload),\"hex\"))) throw Error(\"Rejected envelope\");\n return JSON.parse(payload);\n}\nconst {event}=read(\"notify\",$input.first().json.body); return [wrap(\"deliver\",{event})];"
+      },
+      "id": "84d79044-ef39-4d09-9e2b-b5747027eba0",
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "name": "POST deliver",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL + \"/automation/deliver\" }}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "c2412c42-623f-4806-949c-dda7ed175e80",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Receive event": {
+      "main": [
+        [
+          {
+            "node": "Verify and address mock inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and address mock inbox": {
+      "main": [
+        [
+          {
+            "node": "POST deliver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none"
+  }
+}

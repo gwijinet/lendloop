@@ -1,0 +1,49 @@
+{
+  "name": "LendLoop • Failure log",
+  "nodes": [
+    {
+      "name": "Failed execution",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "9a01ecab-0b1e-49fd-b290-7ed85a78753e",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Record redacted failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const run=$input.first().json; const incident={workflow:run.workflow?.name,execution:run.execution?.id,node:run.execution?.lastNodeExecuted,at:new Date().toISOString()}; console.error(JSON.stringify(incident)); return [{json:incident}];"
+      },
+      "id": "5c86bf91-9b05-49c5-b4a4-08f74ef7d0a6",
+      "position": [
+        240,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Failed execution": {
+      "main": [
+        [
+          {
+            "node": "Record redacted failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none"
+  }
+}

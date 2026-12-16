@@ -1,0 +1,154 @@
+{
+  "name": "LendLoop • Daily overdue",
+  "nodes": [
+    {
+      "name": "Every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 6,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "1ca04975-55fb-4719-ac87-71ef2c5e0d4e",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Sign lookup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst crypto = require(\"crypto\");\nconst secret = $env.LOOP_SECRET;\nif (!secret || secret.length < 32) throw Error(\"Missing key\");\nfunction mac(scope,ts,payload) {\n return crypto.createHmac(\"sha256\", secret).update([scope,ts,payload].join(\".\")).digest(\"hex\");\n}\nfunction wrap(scope,value){\n const ts=Date.now(),payload=JSON.stringify(value);\n return {json:{ts,payload,mac:mac(scope,ts,payload)}};\n}\nfunction read(scope,data){\n const {ts,payload,mac:sig}=data;\n if(!Number.isSafeInteger(ts)||Math.abs(Date.now()-ts)>300000||typeof payload!==\"string\"||typeof sig!==\"string\"||!/^[a-f0-9]{64}$/.test(sig)||!crypto.timingSafeEqual(Buffer.from(sig,\"hex\"),Buffer.from(mac(scope,ts,payload),\"hex\"))) throw Error(\"Rejected envelope\");\n return JSON.parse(payload);\n}\nreturn [wrap(\"due\",{})];"
+      },
+      "id": "af11ff82-3411-48f4-aa2c-a46407a5f040",
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "name": "POST due",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL + \"/automation/due\" }}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "d2b6f5ef-6321-40fb-b583-d02bcaac0e9c",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "name": "Verify and dispatch per borrower",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst crypto = require(\"crypto\");\nconst secret = $env.LOOP_SECRET;\nif (!secret || secret.length < 32) throw Error(\"Missing key\");\nfunction mac(scope,ts,payload) {\n return crypto.createHmac(\"sha256\", secret).update([scope,ts,payload].join(\".\")).digest(\"hex\");\n}\nfunction wrap(scope,value){\n const ts=Date.now(),payload=JSON.stringify(value);\n return {json:{ts,payload,mac:mac(scope,ts,payload)}};\n}\nfunction read(scope,data){\n const {ts,payload,mac:sig}=data;\n if(!Number.isSafeInteger(ts)||Math.abs(Date.now()-ts)>300000||typeof payload!==\"string\"||typeof sig!==\"string\"||!/^[a-f0-9]{64}$/.test(sig)||!crypto.timingSafeEqual(Buffer.from(sig,\"hex\"),Buffer.from(mac(scope,ts,payload),\"hex\"))) throw Error(\"Rejected envelope\");\n return JSON.parse(payload);\n}\nreturn read(\"batch\",$input.first().json).map(row=>wrap(\"remind\",row));"
+      },
+      "id": "7ed8a9f1-02f0-4f8f-87fc-8536dcaa44c4",
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "name": "POST remind",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL + \"/automation/remind\" }}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "1bfacef8-ac78-41d0-aab2-cd0f69dcde99",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "position": [
+        960,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every morning": {
+      "main": [
+        [
+          {
+            "node": "Sign lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign lookup": {
+      "main": [
+        [
+          {
+            "node": "POST due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST due": {
+      "main": [
+        [
+          {
+            "node": "Verify and dispatch per borrower",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and dispatch per borrower": {
+      "main": [
+        [
+          {
+            "node": "POST remind",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none"
+  }
+}
