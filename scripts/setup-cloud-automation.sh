@@ -20,7 +20,18 @@ compose() { docker compose --env-file "$CFG" "$@"; }
 DIR=$(mktemp -d "$HOME/.config/lendloop/setup.XXXXXXXX")
 GW_PID=""
 TUN_PID=""
+LOG="$HOME/.config/lendloop/tunnel-$(date +%Y%m%d-%H%M%S)-$.log"
+PHASE="initial checks"
 cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "Setup stopped during: $PHASE (exit $status)" >&2
+    if [ -f "$LOG" ]; then
+      echo "Cloudflare diagnostics: $LOG" >&2
+      tail -n 30 "$LOG" >&2 || true
+    fi
+    if [ -s "$DIR/gateway.log" ]; then tail -n 10 "$DIR/gateway.log" >&2 || true; fi
+  fi
   if [ -n "$TUN_PID" ]; then kill "$TUN_PID" 2>/dev/null || true; fi
   if [ -n "$GW_PID" ]; then kill "$GW_PID" 2>/dev/null || true; fi
   rm -rf -- "$DIR"
@@ -85,8 +96,12 @@ if not re.fullmatch(r'[a-f0-9]{64}',secret):
     sys.exit('Invalid or missing locally generated LOOP_SECRET')
 (pathlib.Path(sys.argv[2])/'convex.env').write_text('LOOP_SECRET='+secret+'\n')
 PY
-# Refuse to replace an existing different secret.
-./node_modules/.bin/convex env set --deployment joyous-crocodile-907 --from-file "$DIR/convex.env" >/dev/null
+PHASE="Convex shared secret"
+# A reconnect preserves the already configured secret. Initial setup uses the local generated key.
+if [ "${1:-}" != "--connect-only" ]; then
+  ./node_modules/.bin/convex env set --deployment joyous-crocodile-907 --from-file "$DIR/convex.env" >/dev/null
+fi
+PHASE="local gateway"
 cat >"$DIR/gateway.py" <<'PY'
 import sys, pathlib, json, time, hmac, hashlib, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -131,26 +146,32 @@ kill -0 "$GW_PID"
 test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:5680/)" = 404
 test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:5680/webhook/lendloop-events)" = 401
 echo "PASS: gateway blocks editor and unsigned requests."
-cloudflared tunnel --url http://127.0.0.1:5680 >"$DIR/tunnel.log" 2>&1 &
+PHASE="Cloudflare tunnel startup"
+echo "Starting Cloudflare using HTTP/2 over TCP; diagnostics: $LOG"
+cloudflared tunnel --protocol http2 --url http://127.0.0.1:5680 >"$LOG" 2>&1 &
 TUN_PID=$!
 URL=""
 for i in $(seq 1 90); do
   kill -0 "$TUN_PID" || { echo "Tunnel exited."; exit 1; }
-  URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$DIR/tunnel.log" | head -n 1 || true)
+  URL=$(grep -Eo 'https://[a-z0-9]+(-[a-z0-9]+)+\.trycloudflare\.com' "$LOG" | head -n 1 || true)
   if [ -n "$URL" ]; then break; fi
   sleep 1
 done
-test -n "$URL"
+if [ -z "$URL" ]; then echo "No temporary tunnel URL was received." >&2; exit 1; fi
+PHASE="public gateway probes"
+echo "Tunnel URL received: $URL"
 OK=0
 for i in $(seq 1 45); do
   if [ "$(curl --max-time 8 -sS -o /dev/null -w '%{http_code}' "$URL/" 2>/dev/null || true)" = 404 ] &&
      [ "$(curl --max-time 8 -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$URL/webhook/lendloop-events" 2>/dev/null || true)" = 401 ]; then OK=1; break; fi
   sleep 2
 done
-test "$OK" = 1
+if [ "$OK" != 1 ]; then echo "Public gateway probes failed; Convex webhook was not changed." >&2; exit 1; fi
+PHASE="Convex webhook registration"
 ./node_modules/.bin/convex env set --deployment joyous-crocodile-907 N8N_NOTIFY_URL "$URL/webhook/lendloop-events" >/dev/null
 echo "PASS: public gateway rejects editor access and unsigned callbacks."
 echo "Configured development Convex webhook: $URL/webhook/lendloop-events"
 echo "Keep this terminal open. Create a NEW test request or retry a failed delivery from All loans."
 echo "Stopping this script closes the temporary tunnel. To reconnect, use --connect-only."
+PHASE="active tunnel"
 wait "$TUN_PID"
