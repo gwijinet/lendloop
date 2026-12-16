@@ -8,7 +8,12 @@ The separate opt-in integration test passed with a real n8n process and Convex f
 
 The local n8n process passed workflow import, an accelerated schedule, signed callbacks against a synthetic HTTP service and a malformed webhook that exercised the error handler. An optional n8n registry lookup failed. No external messages were sent.
 
-Cloud configuration checks correctly reported missing keys and endpoint. No hosted release, live Clerk login, Docker run or fresh real-browser test was verified for this candidate. The local Chromium launcher lacked its executable and the Convex backend binary was unavailable. Results below apply only to the previous version.
+Cloud configuration checks correctly reported missing keys and endpoint. No hosted release, live Clerk login or fresh real-browser test was verified for this candidate. The local Chromium launcher lacked its executable and the Convex backend binary was unavailable. Results below apply only to the previous version.
+
+## Hosted checks on commit 6e65392
+
+- [GitHub Actions build](https://github.com/gwijinet/lendloop/actions/runs/49746440694) passed a clean npm install, 40 standard tests, the standalone demo check, the production build and HTTP checks. The opt-in real n8n test ran separately on the local machine.
+- [Docker smoke test](https://github.com/gwijinet/lendloop/actions/runs/49746619112) passed Compose validation, workflow import, signed callbacks, the accelerated schedule and the failure handler using a disposable container. The rejected envelope in the log is the deliberate unsigned input. The receiver was synthetic. This check does not establish connectivity to Convex Cloud.
 
 ## Previous 7.0 evidence
 
