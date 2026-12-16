@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# LendLoop development setup. Run locally as the n8n owner, never on a shared host.
+set -euo pipefail
+umask 077
+cd "$HOME/Downloads/lendloop-cloud"
+export NVM_DIR="$HOME/.nvm"
+if [ -s "$NVM_DIR/nvm.sh" ]; then
+  set +u
+  . "$NVM_DIR/nvm.sh"
+  nvm use 24 >/dev/null
+  set -u
+fi
+CFG="$HOME/.config/lendloop/n8n.env"
+test -f "$CFG"
+test -x node_modules/.bin/convex
+grep -Fxq 'NEXT_PUBLIC_CONVEX_URL=https://joyous-crocodile-907.eu-west-1.convex.cloud' .env.local || {
+  echo "Stop: check the selected LendLoop development deployment."; exit 1;
+}
+compose() { docker compose --env-file "$CFG" "$@"; }
+DIR=$(mktemp -d "$HOME/.config/lendloop/setup.XXXXXXXX")
+GW_PID=""
+TUN_PID=""
+cleanup() {
+  if [ -n "$TUN_PID" ]; then kill "$TUN_PID" 2>/dev/null || true; fi
+  if [ -n "$GW_PID" ]; then kill "$GW_PID" 2>/dev/null || true; fi
+  rm -rf -- "$DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+compose up -d
+for i in $(seq 1 60); do
+  if curl -fsS http://127.0.0.1:5678/healthz/readiness >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+curl -fsS http://127.0.0.1:5678/healthz/readiness >/dev/null
+if [ "${1:-}" != "--connect-only" ]; then
+  echo "Checking existing workflows..."
+  REMOTE="/tmp/lendloop-export-$$.json"
+  if compose exec -T n8n n8n export:workflow --all --output="$REMOTE" >"$DIR/export.log" 2>&1; then
+    compose exec -T n8n cat "$REMOTE" >"$DIR/existing.json"
+    compose exec -T n8n rm -f "$REMOTE"
+  elif grep -qi 'no workflows found' "$DIR/export.log"; then
+    printf '[]' >"$DIR/existing.json"
+  else
+    echo "Workflow export failed; no workflows changed."; exit 1
+  fi
+  BACKUP="$HOME/.config/lendloop/workflows-$(date +%Y%m%d-%H%M%S)-$$.json"
+  cp "$DIR/existing.json" "$BACKUP"
+  python3 - "$DIR" <<'PY'
+import json, pathlib, sys
+d=pathlib.Path(sys.argv[1])
+existing=json.loads((d/'existing.json').read_text())
+flows=[]
+ids=['LLCloudFailure001','LLCloudRequest001','LLCloudOverdue001']
+for i,f in enumerate(['errors','notifications','overdue']):
+    w=json.loads(pathlib.Path('automation',f+'.json').read_text())
+    if any(x.get('name')==w['name'] or x.get('id')==ids[i] for x in existing):
+        sys.exit('Existing LendLoop workflow detected. Preserved; use --connect-only if all three are already published.')
+    w['id']=ids[i]
+    if i: w['settings']['errorWorkflow']=ids[0]
+    flows.append(w)
+(d/'flows.json').write_text(json.dumps(flows))
+PY
+  REMOTE="/tmp/lendloop-import-$$.json"
+  compose exec -T n8n sh -c 'umask 077; cat > "$1"' sh "$REMOTE" <"$DIR/flows.json"
+  compose exec -T n8n n8n import:workflow --input="$REMOTE"
+  compose exec -T n8n rm -f "$REMOTE"
+  for id in LLCloudFailure001 LLCloudRequest001 LLCloudOverdue001; do
+    compose exec -T n8n n8n publish:workflow --id="$id"
+  done
+  compose restart n8n
+  for i in $(seq 1 60); do
+    if curl -fsS http://127.0.0.1:5678/healthz/readiness >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  curl -fsS http://127.0.0.1:5678/healthz/readiness >/dev/null
+  echo "Workflow import and publish completed. Previous workflow export: $BACKUP"
+fi
+python3 - "$CFG" "$DIR" <<'PY'
+import pathlib,sys,re
+cfg=pathlib.Path(sys.argv[1])
+secret=next((x.split('=',1)[1] for x in cfg.read_text().splitlines() if x.startswith('LOOP_SECRET=')), '')
+if not re.fullmatch(r'[a-f0-9]{64}',secret):
+    sys.exit('Invalid or missing locally generated LOOP_SECRET')
+(pathlib.Path(sys.argv[2])/'convex.env').write_text('LOOP_SECRET='+secret+'\n')
+PY
+# Refuse to replace an existing different secret.
+./node_modules/.bin/convex env set --deployment joyous-crocodile-907 --from-file "$DIR/convex.env" >/dev/null
+cat >"$DIR/gateway.py" <<'PY'
+import sys, pathlib, json, time, hmac, hashlib, urllib.request, urllib.error
+from http.server import BaseHTTPRequestHandler, HTTPServer
+secret=pathlib.Path(sys.argv[1]).read_text().strip().split('=',1)[1].encode()
+path='/webhook/lendloop-events'
+class Gate(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(8)
+    def reply(self, status):
+        self.send_response(status)
+        self.send_header('Content-Length','0')
+        self.end_headers()
+    def do_GET(self): self.reply(404)
+    def do_HEAD(self): self.reply(404)
+    def do_POST(self):
+        if self.path != path: return self.reply(404)
+        if self.headers.get('Transfer-Encoding'): return self.reply(400)
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if not 0 < length <= 4096: return self.reply(400)
+            body=self.rfile.read(length)
+            data=json.loads(body)
+            ts,payload,mac=data['ts'],data['payload'],data['mac']
+            assert type(ts) is int and abs(time.time()*1000-ts)<=300000
+            assert isinstance(payload,str) and isinstance(mac,str)
+            expected=hmac.new(secret,f'notify.{ts}.{payload}'.encode(),hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected,mac): return self.reply(401)
+        except Exception: return self.reply(401)
+        req=urllib.request.Request('http://127.0.0.1:5678'+path,data=body,headers={'Content-Type':'application/json'},method='POST')
+        try:
+            with urllib.request.urlopen(req,timeout=25) as response:
+                self.reply(200 if 200<=response.status<300 else 502)
+        except Exception: self.reply(502)
+HTTPServer(('127.0.0.1',5680),Gate).serve_forever()
+PY
+python3 "$DIR/gateway.py" "$DIR/convex.env" >"$DIR/gateway.log" 2>&1 &
+GW_PID=$!
+sleep 1
+kill -0 "$GW_PID"
+test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:5680/)" = 404
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:5680/webhook/lendloop-events)" = 401
+echo "PASS: gateway blocks editor and unsigned requests."
+cloudflared tunnel --url http://127.0.0.1:5680 >"$DIR/tunnel.log" 2>&1 &
+TUN_PID=$!
+URL=""
+for i in $(seq 1 90); do
+  kill -0 "$TUN_PID" || { echo "Tunnel exited."; exit 1; }
+  URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$DIR/tunnel.log" | head -n 1 || true)
+  if [ -n "$URL" ]; then break; fi
+  sleep 1
+done
+test -n "$URL"
+OK=0
+for i in $(seq 1 45); do
+  if [ "$(curl --max-time 8 -sS -o /dev/null -w '%{http_code}' "$URL/" 2>/dev/null || true)" = 404 ] &&
+     [ "$(curl --max-time 8 -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$URL/webhook/lendloop-events" 2>/dev/null || true)" = 401 ]; then OK=1; break; fi
+  sleep 2
+done
+test "$OK" = 1
+./node_modules/.bin/convex env set --deployment joyous-crocodile-907 N8N_NOTIFY_URL "$URL/webhook/lendloop-events" >/dev/null
+echo "PASS: public gateway rejects editor access and unsigned callbacks."
+echo "Configured development Convex webhook: $URL/webhook/lendloop-events"
+echo "Keep this terminal open. Create a NEW test request or retry a failed delivery from All loans."
+echo "Stopping this script closes the temporary tunnel. To reconnect, use --connect-only."
+wait "$TUN_PID"
