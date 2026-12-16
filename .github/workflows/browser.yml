@@ -1,0 +1,70 @@
+name: Connected browser checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser.yml'
+      - 'app/**'
+      - 'convex/**'
+      - 'automation/**'
+      - 'scripts/verify_browser.py'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CONVEX_DISABLE_TELEMETRY: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the pinned Convex test backend
+        run: |
+          set -euo pipefail
+          asset=convex-local-backend-x86_64-unknown-linux-gnu.zip
+          version=precompiled-2026-11-30-e48d3c8
+          curl --fail --silent --show-error --location --retry 2 --proto '=https' "https://github.com/convex/convex-backend/releases/download/$version/$asset" -o "$RUNNER_TEMP/backend.zip"
+          unzip -qj "$RUNNER_TEMP/backend.zip" -d "$RUNNER_TEMP/convex-test"
+          backend="$RUNNER_TEMP/convex-test/convex-local-backend"
+          chmod +x "$backend"
+          echo "CONVEX_BACKEND=$backend" >> "$GITHUB_ENV"
+      - name: Install isolated dependencies
+        run: |
+          npm ci --no-fund
+          python -m pip install playwright==1.55.0
+          python -m playwright install chromium
+          npm install --prefix "$RUNNER_TEMP/workflows" --legacy-peer-deps --no-audit --no-fund n8n@2.50.12
+          echo "N8N_BIN=$RUNNER_TEMP/workflows/node_modules/.bin/n8n" >> "$GITHUB_ENV"
+      - name: Check persistence, concurrent approvals and isolation
+        run: npm run integration
+      - name: Verify four Chromium sessions against disposable Convex and n8n
+        run: |
+          set -euo pipefail
+          node scripts/integration.mjs --lab --n8n > "$RUNNER_TEMP/lab.log" 2>&1 &
+          lab=$!
+          trap 'kill -TERM "$lab" 2>/dev/null || true; wait "$lab" || true' EXIT
+          for attempt in {1..180}; do
+            if grep -q 'Open http://127.0.0.1:34612' "$RUNNER_TEMP/lab.log"; then
+              npm run check:browser
+              exit 0
+            fi
+            if ! kill -0 "$lab" 2>/dev/null; then
+              echo "Lab exited before becoming ready"
+              grep -E '^Error:|^AssertionError|^PASS ' "$RUNNER_TEMP/lab.log" | tail -8 || true
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Lab startup timed out"
+          exit 1
